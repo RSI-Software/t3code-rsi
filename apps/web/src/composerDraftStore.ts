@@ -115,6 +115,10 @@ import { UnifiedSettings } from "@t3tools/contracts/settings";
 const isElementContextDetails = Schema.is(ElementContextDetails);
 import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewCommentContext";
 import { migrateDraftBucketsInBrowser } from "./draftBucketMigration.fork"; // fork-hook: distribution/draft-bucket-migration-import
+import {
+  PersonMentionRecordFork,
+  isPersonMentionRecordFork,
+} from "@t3tools/shared/personMentions.fork"; // fork-hook: colleague-collab/person-mentions
 const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
@@ -373,6 +377,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   reviewComments: Schema.optionalKey(Schema.Array(ReviewCommentContextSchema)),
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
+  personMentionsFork: Schema.optionalKey(Schema.Array(PersonMentionRecordFork)), // fork-hook: colleague-collab/person-mentions
   replyTo: Schema.optionalKey(ResponseContextRecord),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
@@ -504,6 +509,7 @@ export interface ComposerThreadDraftState {
   reviewComments: ReviewCommentContext[];
   threadContexts: ThreadContextRecord[];
   environmentContexts: EnvironmentContextRecord[];
+  personMentionsFork?: PersonMentionRecordFork[]; // fork-hook: colleague-collab/person-mentions
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
@@ -805,6 +811,10 @@ interface ComposerDraftStoreState {
     records: ReadonlyArray<EnvironmentContextRecord>,
     options?: ComposerContextAddOptions,
   ) => void;
+  setPersonMentionsFork: (
+    threadRef: ComposerThreadTarget,
+    records: ReadonlyArray<PersonMentionRecordFork>,
+  ) => void; // fork-hook: colleague-collab/person-mentions
   setEnvironmentContexts: (
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<EnvironmentContextRecord>,
@@ -952,6 +962,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   reviewComments: EMPTY_REVIEW_COMMENTS,
   threadContexts: EMPTY_THREAD_CONTEXTS,
   environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
+  personMentionsFork: [], // fork-hook: colleague-collab/person-mentions
   replyTo: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
   activeProvider: null,
@@ -971,6 +982,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     reviewComments: EMPTY_REVIEW_COMMENTS,
     threadContexts: EMPTY_THREAD_CONTEXTS,
     environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
+    personMentionsFork: [], // fork-hook: colleague-collab/person-mentions
     replyTo: null,
     modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
@@ -2415,6 +2427,11 @@ function normalizePersistedDraftsByThreadId(
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
+      ...(Array.isArray(draftCandidate.personMentionsFork)
+        ? {
+            personMentionsFork: draftCandidate.personMentionsFork.filter(isPersonMentionRecordFork),
+          }
+        : {}), // fork-hook: colleague-collab/person-mentions
       ...(replyTo ? { replyTo: replyTo as DeepMutable<ResponseContextRecord> } : {}),
       ...(hasModelData
         ? {
@@ -2577,6 +2594,7 @@ export function partializeComposerDraftStoreState(
       ...(draft.threadContexts.length > 0
         ? { threadContexts: draft.threadContexts.map((record) => ({ ...record })) }
         : {}),
+      ...(draft.personMentionsFork?.length ? { personMentionsFork: draft.personMentionsFork } : {}), // fork-hook: colleague-collab/person-mentions
       ...(draft.environmentContexts.length > 0
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
         : {}),
@@ -2871,6 +2889,9 @@ function toHydratedThreadDraft(
     reviewComments: persistedDraft.reviewComments?.map((comment) => ({ ...comment })) ?? [],
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
+    ...(persistedDraft.personMentionsFork
+      ? { personMentionsFork: persistedDraft.personMentionsFork.map((record) => ({ ...record })) }
+      : {}), // fork-hook: colleague-collab/person-mentions
     replyTo: persistedDraft.replyTo ?? null,
     modelSelectionByProvider,
     activeProvider,
@@ -4516,6 +4537,19 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             };
           });
         },
+        setPersonMentionsFork: (threadRef, records) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          set((state) => ({
+            draftsByThreadKey: {
+              ...state.draftsByThreadKey,
+              [threadKey]: {
+                ...(state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft()),
+                personMentionsFork: records.filter(isPersonMentionRecordFork),
+              },
+            },
+          }));
+        }, // fork-hook: colleague-collab/person-mentions
         setEnvironmentContexts: (threadRef, records) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
@@ -4686,6 +4720,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               files: [],
               nonPersistedImageIds: [],
               persistedAttachments: [],
+              personMentionsFork: [], // fork-hook: colleague-collab/person-mentions
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
