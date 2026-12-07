@@ -10,6 +10,7 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type AuthEnvironmentScope,
+  type AuthSessionState,
   COLLABORATOR_SHARE_SCOPES,
   EnvironmentId,
   isCollaboratorSessionFork,
