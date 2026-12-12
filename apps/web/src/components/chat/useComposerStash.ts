@@ -35,7 +35,6 @@ import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
-import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
   formatInlineContextReference,
@@ -831,9 +830,7 @@ export function useComposerStash(input: {
       const oversizedImageNames: string[] = [];
       const unreadableImageNames: string[] = [];
       for (const image of images) {
-        const result = await compressImageForStash(image.file, undefined, {
-          resize: readResizeImageAttachments(),
-        });
+        const result = await compressImageForStash(image.file);
         if (!result.ok) {
           (result.reason === "too-large" ? oversizedImageNames : unreadableImageNames).push(
             image.name,

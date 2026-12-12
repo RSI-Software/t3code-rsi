@@ -277,11 +277,10 @@ function subagentChainIds<Row extends Pick<OrchestrationV2ThreadShell, "id" | "l
   rows: ReadonlyArray<Row>,
   keep: (row: Row) => boolean,
 ): ReadonlySet<string> {
-  let byId: Map<string, Row> | undefined;
+  const byId = new Map<string, Row>(rows.map((row) => [row.id, row]));
   const kept = new Set<string>();
   for (const row of rows) {
     if (row.lineage.relationshipToParent !== "subagent" || !keep(row)) continue;
-    byId ??= new Map(rows.map((row) => [row.id, row]));
     let current: Row | undefined = row;
     while (current?.lineage.relationshipToParent === "subagent" && !kept.has(current.id)) {
       kept.add(current.id);
@@ -407,13 +406,13 @@ function trimShellSnapshot(
 }
 
 /**
- * Select a superset of the rows the trims keep. Counts and socket filtering still need facts
- * about every active thread, including the ones we skip.
+ * The threads whose shells a trimmed snapshot can contain: a superset of what the trims keep, so
+ * trimming the shells read for these ids gives the snapshot trimming every shell would.
  */
-function selectSubscriberThreads(
+function shellSubscriberThreadIds(
   index: ReadonlyArray<ActiveShellIndexEntry>,
   options: ShellSubscriberOptions,
-) {
+): ReadonlyArray<ThreadId> {
   const facts = shellTrimFacts(index);
   const keptSubagentIds = subagentChainIds(
     index,
@@ -423,7 +422,7 @@ function selectSubscriberThreads(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
-  const ids = index.flatMap((entry) =>
+  return index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
@@ -440,7 +439,6 @@ function selectSubscriberThreads(
         ? [entry.id]
         : [],
   );
-  return { facts, ids };
 }
 
 /**
@@ -462,12 +460,12 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     const read = yield* input.sql
       .withTransaction(
         Effect.gen(function* () {
-          const selection = trims
-            ? selectSubscriberThreads(yield* input.listShellIndex, input.options)
-            : undefined;
+          const index = trims ? yield* input.listShellIndex : null;
           return {
-            facts: selection?.facts,
-            decodeThreads: yield* input.readThreads(selection?.ids),
+            index,
+            decodeThreads: yield* input.readThreads(
+              index === null ? undefined : shellSubscriberThreadIds(index, input.options),
+            ),
             projects: yield* input.listProjects,
             snapshotSequence: yield* input.latestSequence,
           };
@@ -479,7 +477,7 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
       threads: yield* read.decodeThreads,
       snapshotSequence: read.snapshotSequence,
     });
-    const facts = read.facts ?? shellTrimFacts(base.threads);
+    const facts = shellTrimFacts(read.index ?? base.threads);
     return {
       snapshot: trimShellSnapshot(base, facts, { ...input.options, now: yield* DateTime.now }),
       subagentThreadIds: facts.subagentThreadIds,

@@ -544,11 +544,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
-      // A relative --session-dir yields a cwd-relative sessionFile; a moved thread must still find it.
-      const stateSessionFile = (stateData: unknown) => {
-        const file = recordString(stateData, "sessionFile");
-        return file === undefined ? undefined : path.resolve(cwd, file);
-      };
       const forkSessionEnvironment = providerSessionEnvironmentOptionsFork(
         options.environment,
         input,
@@ -2377,7 +2372,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       // Extensions can move Pi to another session file (ctx.newSession); resume that one.
       const adoptLiveSessionFile = (state: PiThreadState, stateData: unknown) => {
-        const sessionFile = stateSessionFile(stateData);
+        const sessionFile = recordString(stateData, "sessionFile");
         const previousFile = state.providerThread.nativeThreadRef?.nativeId;
         if (sessionFile === undefined || sessionFile === previousFile) return;
         if (previousFile != null) state.supersededSessionFiles.add(previousFile);
@@ -3241,7 +3236,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               }
             }
             const state = yield* forkConnection.request({ type: "get_state" });
-            const file = stateSessionFile(state);
+            const file = recordString(state, "sessionFile");
             if (file === undefined || file === sourceFile) {
               return yield* protocolError("Pi fork did not create a distinct session file");
             }
@@ -3313,7 +3308,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const provider = recordString(liveModel, "provider");
           const modelId = recordString(liveModel, "id");
           const thinkingLevel = recordString(live, "thinkingLevel");
-          if (stateSessionFile(live) !== sessionFile) {
+          if (recordString(live, "sessionFile") !== sessionFile) {
             return yield* protocolError("Pi moved to another session file");
           }
           if (provider === undefined || modelId === undefined) {
@@ -3396,7 +3391,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const now = yield* request({ type: "get_state" });
             const nowModel = recordField(now, "model");
             if (
-              stateSessionFile(now) !== sessionFile ||
+              recordString(now, "sessionFile") !== sessionFile ||
               `${recordString(nowModel, "provider")}/${recordString(nowModel, "id")}` !== modelKey
             ) {
               return yield* protocolError("Pi changed session or model while the copy compacted");
@@ -3404,8 +3399,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             handed = true;
             yield* handPreparedCompaction(
               {
-                // The extension compares against Pi's own, possibly cwd-relative, session path.
-                sessionFile: recordString(now, "sessionFile") ?? sessionFile,
+                sessionFile,
                 model: modelKey,
                 leafId,
                 summary,
@@ -3608,12 +3602,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             resumeId != null || initialActivationPending
               ? yield* request({ type: "get_state" }, PI_SESSION_TIMEOUT_MS)
               : undefined;
-          const liveSessionFile = stateSessionFile(stateData);
+          const liveSessionFile = recordString(stateData, "sessionFile");
           // Switching replaces the session and reloads extensions, so keep an already attached file.
           const alreadyOnResumeFile =
             resumeId != null &&
             liveSessionFile !== undefined &&
-            liveSessionFile === path.resolve(cwd, resumeId);
+            path.resolve(cwd, liveSessionFile) === path.resolve(cwd, resumeId);
           if (!alreadyOnResumeFile && (resumeId != null || needsNewSession)) {
             if (pendingWake !== null) {
               return yield* protocolError(
@@ -3680,7 +3674,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             appliedThinking = baselineThinking;
           }
           // switch_session accepts a file path, not Pi's display session UUID.
-          const nativeId = stateSessionFile(stateData);
+          const nativeId = recordString(stateData, "sessionFile");
           if (nativeId === undefined) {
             return yield* protocolError("get_state returned no persisted sessionFile", stateData);
           }
@@ -4672,8 +4666,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       switchedSession = false;
                       return yield* protocolError("A Pi extension cancelled the session switch");
                     }
-                    const attached = stateSessionFile(yield* request({ type: "get_state" }));
-                    if (attached === undefined || attached !== path.resolve(cwd, switchedTo)) {
+                    const attached = recordString(
+                      yield* request({ type: "get_state" }),
+                      "sessionFile",
+                    );
+                    if (
+                      attached === undefined ||
+                      path.resolve(cwd, attached) !== path.resolve(cwd, switchedTo)
+                    ) {
                       return yield* protocolError(
                         "Pi rollback did not attach the source session file",
                       );
@@ -4789,7 +4789,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       }),
                     ),
                   );
-                  const forkSessionFile = stateSessionFile(forkState);
+                  const forkSessionFile = recordString(forkState, "sessionFile");
                   if (forkSessionFile === undefined) {
                     threadState = null;
                     return yield* protocolError("Pi fork did not return a persisted session file");
